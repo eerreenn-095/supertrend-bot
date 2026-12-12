@@ -3,6 +3,7 @@ import json
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import requests
 import websockets
@@ -97,18 +98,20 @@ def init_symbol(sym):
     return True
 
 
+def init_one(s):
+    for attempt in range(3):
+        try:
+            return s if init_symbol(s) else None
+        except Exception as e:
+            log("init hata", s, e)
+            time.sleep(1.5)
+    return None
+
+
 def init_all(syms):
-    good = []
-    for s in syms:
-        for attempt in range(3):
-            try:
-                if init_symbol(s):
-                    good.append(s)
-                break
-            except Exception as e:
-                log("init hata", s, e)
-                time.sleep(1.5)
-        time.sleep(0.05)
+    with ThreadPoolExecutor(max_workers=12) as ex:
+        res = list(ex.map(init_one, syms))
+    good = [s for s in res if s]
     log(f"{len(good)} coin hazir")
     return good
 
