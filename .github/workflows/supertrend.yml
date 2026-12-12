@@ -1,0 +1,26 @@
+name: supertrend
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 */5 * * *"
+
+concurrency:
+  group: supertrend
+  cancel-in-progress: true
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests websockets
+      - run: python supertrend.py
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
