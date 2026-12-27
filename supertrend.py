@@ -89,12 +89,6 @@ def init_symbol(sym):
         return False
     STATE[sym] = st
     LAST_T[sym] = closed[-1][0]
-    # acilista zaten donmus olan mum icin bildirim atma
-    if forming:
-        k = forming[-1]
-        live = step(st, float(k[2]), float(k[3]), float(k[4]))
-        if live["trend"] == 1 and st["trend"] == -1:
-            ALERTED[sym] = k[0]
     return True
 
 
@@ -147,14 +141,16 @@ async def handle(k, sym):
         # arada mum kacirdik, bbu coini yeniden senkronla
         await asyncio.to_thread(init_symbol, sym)
         return
+    if not k["x"]:
+        # mum henuz kapanmadi, bildirim yok, bekle
+        return
     st = STATE[sym]
-    live = step(st, h, l, c)
-    if live["trend"] == 1 and st["trend"] == -1 and ALERTED.get(sym) != t:
+    new = step(st, h, l, c)
+    if new["trend"] == 1 and st["trend"] == -1 and ALERTED.get(sym) != t:
         ALERTED[sym] = t
         asyncio.create_task(asyncio.to_thread(send_ntfy, sym, k["c"]))
-    if k["x"]:
-        STATE[sym] = live
-        LAST_T[sym] = t
+    STATE[sym] = new
+    LAST_T[sym] = t
 
 
 async def run(syms):
