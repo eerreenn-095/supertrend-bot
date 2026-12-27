@@ -15,6 +15,8 @@ INTERVAL_MS = 15 * 60 * 1000
 REST = "https://data-api.binance.vision"
 WS = "wss://data-stream.binance.vision/ws"
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "").strip()
+TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+TG_CHAT = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 
 # sembol -> durum
 STATE = {}      # son KAPANMIS mumdan sonraki supertrend durumu
@@ -110,23 +112,76 @@ def init_all(syms):
     return good
 
 
-def send_ntfy(sym, price):
-    if not NTFY_TOPIC:
-        log("NTFY_TOPIC yok!")
+def send_telegram(sym, price):
+    if not (TG_TOKEN and TG_CHAT):
         return
     coin = sym[:-4]
     try:
         requests.post(
-            f"https://ntfy.sh/{NTFY_TOPIC}",
-            data=f"{coin}/USDT 15dk Supertrend YESIL oldu. Fiyat: {price}".encode("utf-8"),
-            headers={"Title": f"SUPERTREND YESIL {coin}",
-                     "Priority": "high",
-                     "Tags": "green_circle"},
+            f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
+            data={"chat_id": TG_CHAT,
+                  "text": f"🟢 SUPERTREND YESIL {coin}/USDT\n15dk mum yesil kapandi. Fiyat: {price}"},
             timeout=10,
         )
-        log("BILDIRIM", sym, price)
+        log("TELEGRAM", sym, price)
     except Exception as e:
-        log("ntfy hata", e)
+        log("telegram hata", e)
+
+
+PENDING = []
+FLUSH_SCHEDULED = False
+
+
+def post_ntfy(title, body):
+    for attempt in range(4):
+        try:
+            r = requests.post(
+                f"https://ntfy.sh/{NTFY_TOPIC}",
+                data=body.encode("utf-8"),
+                headers={"Title": title, "Priority": "high", "Tags": "green_circle"},
+                timeout=10,
+            )
+            if r.status_code == 200:
+                log("BILDIRIM gonderildi:", title)
+                return
+            log("ntfy HTTP", r.status_code, r.text[:120])
+            wait = r.headers.get("Retry-After")
+            time.sleep(min(float(wait), 30) if wait and wait.isdigit() else 2 * (attempt + 1))
+        except Exception as e:
+            log("ntfy hata", e)
+            time.sleep(2)
+
+
+def send_batch(items):
+    """items: [(sym, price)]. Ayni anda gelen sinyaller tek mesajda gider (limite takilmasin)."""
+    for sym, price in items:
+        send_telegram(sym, price)
+    if not NTFY_TOPIC:
+        log("NTFY_TOPIC yok!")
+        return
+    for i in range(0, len(items), 40):
+        part = items[i:i + 40]
+        names = ", ".join(s[:-4] for s, _ in part)
+        body = "\n".join(f"{s[:-4]}/USDT  {p}" for s, p in part)
+        post_ntfy(f"SUPERTREND YESIL: {names}", "15dk mum yesil kapandi\n" + body)
+
+
+async def queue_alert(sym, price):
+    global FLUSH_SCHEDULED
+    log("SINYAL", sym, price)
+    PENDING.append((sym, price))
+    if not FLUSH_SCHEDULED:
+        FLUSH_SCHEDULED = True
+        asyncio.create_task(flush())
+
+
+async def flush():
+    global FLUSH_SCHEDULED
+    await asyncio.sleep(1.5)
+    items = PENDING[:]
+    PENDING.clear()
+    FLUSH_SCHEDULED = False
+    await asyncio.to_thread(send_batch, items)
 
 
 async def handle(k, sym):
@@ -148,7 +203,7 @@ async def handle(k, sym):
     new = step(st, h, l, c)
     if new["trend"] == 1 and st["trend"] == -1 and ALERTED.get(sym) != t:
         ALERTED[sym] = t
-        asyncio.create_task(asyncio.to_thread(send_ntfy, sym, k["c"]))
+        await queue_alert(sym, k["c"])
     STATE[sym] = new
     LAST_T[sym] = t
 
