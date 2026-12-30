@@ -159,11 +159,14 @@ def send_batch(items):
     if not NTFY_TOPIC:
         log("NTFY_TOPIC yok!")
         return
-    for i in range(0, len(items), 40):
-        part = items[i:i + 40]
-        names = ", ".join(s[:-4] for s, _ in part)
-        body = "\n".join(f"{s[:-4]}/USDT  {p}" for s, p in part)
-        post_ntfy(f"SUPERTREND YESIL: {names}", "15dk mum yesil kapandi\n" + body)
+    # her coin icin ayri bildirim, paralel gonderilir ki hepsi hizli ulassin
+    def one(item):
+        s, p = item
+        post_ntfy(f"SUPERTREND YESIL: {s[:-4]}",
+                  f"15dk mum yesil kapandi\n{s[:-4]}/USDT  {p}")
+
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        list(ex.map(one, items))
 
 
 async def queue_alert(sym, price):
